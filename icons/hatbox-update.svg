@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- cord -->
+  <path d="M17 20C17 1 47 1 47 20" fill="none" stroke="#c8892b" stroke-width="3.500" stroke-linecap="round"/>
+  <!-- box and its stripes -->
+  <path d="M9 27V51A23 9 0 0 0 55 51V27Z" fill="#f6ead2"/>
+  <path d="M9 27H14.500V56.840A23 9 0 0 1 9 51Z" fill="#2f7a80"/>
+  <path d="M20.500 27H28V59.860A23 9 0 0 1 20.500 58.790Z" fill="#2f7a80"/>
+  <path d="M36 27H43.500V58.790A23 9 0 0 1 36 59.860Z" fill="#2f7a80"/>
+  <path d="M49.500 27H55V51A23 9 0 0 1 49.500 56.840Z" fill="#2f7a80"/>
+  <!-- the lid's shadow on the box -->
+  <path d="M9 29V32A23 9 0 0 0 55 32V29Z" fill="#123a3e" fill-opacity="0.280"/>
+  <!-- lid -->
+  <path d="M5 20V29A27 9 0 0 0 59 29V20Z" fill="#1f5a5f"/>
+  <ellipse cx="32" cy="20" rx="27" ry="8.500" fill="#3f979d"/>
+  <ellipse cx="32" cy="20" rx="22" ry="6" fill="#4fa9af"/>
+  <!-- where the cord is tied -->
+  <circle cx="17" cy="20" r="3" fill="#e0a544"/>
+  <circle cx="47" cy="20" r="3" fill="#e0a544"/>
+  <!-- an update is waiting -->
+  <circle cx="51.500" cy="12.500" r="12.500" fill="#fff"/>
+  <circle cx="51.500" cy="12.500" r="10" fill="#e5484d"/>
+</svg>

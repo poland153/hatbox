@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hatbox
+GenericName=Claude Desktop updates
+Comment=Install Claude Desktop on Fedora and keep it up to date
+Keywords=Claude;AI;Update;Installer;
+Exec=hatbox
+Icon=hatbox
+Terminal=false
+StartupNotify=true
+Categories=Utility;

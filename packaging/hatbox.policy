@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD polkit Policy Configuration 1.0//EN" "http://www.freedesktop.org/software/polkit/policyconfig-1.dtd">
+<!-- What the password window says, instead of "run a program as another user". -->
+<policyconfig>
+  <action id="io.github.poland153.hatbox.install">
+    <description>Install Claude Desktop</description>
+    <message>Enter your password to install Claude Desktop</message>
+    <icon_name>hatbox</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/hatbox/install-helper</annotate>
+  </action>
+</policyconfig>

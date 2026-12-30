@@ -1,0 +1,85 @@
+#!/usr/bin/bash
+# install-helper — the only part of Hatbox that runs as root: it installs one RPM.
+#
+# update-claude-desktop downloads, verifies and converts the package as the ordinary user, then
+# calls this for the last step. The package comes from a folder that user can write to, so it is
+# copied out of reach first, and the copy is what gets checked and installed. It has to be a
+# claude-desktop package without install scripts, with files only where Claude Desktop keeps
+# them, so all this can do as root is put those files in place.
+#
+#   install-helper test FILE.rpm      dry run: would it install cleanly?
+#   install-helper install FILE.rpm   install it
+#   install-helper                    print "ready", then read "test FILE" / "install FILE" lines
+#                                     and answer "ok" or "failed". The window uses this: the
+#                                     password is asked once, at the start, and the helper waits.
+set -uo pipefail
+export PATH=/usr/sbin:/usr/bin LC_ALL=C
+
+refuse() { echo "Error: $*" >&2; return 1; }
+
+# Reads "permissions owner:group path" lines and refuses the first that doesn't belong.
+check_files() {
+  local perms owner path seen=0
+  while read -r perms owner path; do
+    seen=1
+    case $path in
+      */../*|*/..) refuse "unexpected file in the package: $path"; return 1 ;;
+      /usr/bin/claude-desktop|/usr/lib/claude-desktop|/usr/lib/claude-desktop/*) ;;
+      /usr/share/applications/*|/usr/share/doc/*|/usr/share/icons/*|/usr/share/licenses/*) ;;
+      /usr/share/lintian/*|/usr/share/man/*|/usr/share/metainfo/*|/usr/share/mime/*|/usr/share/pixmaps/*) ;;
+      *) refuse "the package has a file where Claude Desktop doesn't keep any: $path"; return 1 ;;
+    esac
+    [[ $owner == root:root ]] || { refuse "$path would belong to $owner, not root"; return 1; }
+    case $perms in
+      l*) ;;                       # a link's own permissions mean nothing
+      [!d-]*|?????w*|????????w*) refuse "$path has unexpected permissions: $perms"; return 1 ;;
+      *[sStT]*)                    # setuid is for Chromium's sandbox, and for nothing else
+        [[ $path == /usr/lib/claude-desktop/chrome-sandbox && $perms == -rwsr-xr-x ]] \
+          || { refuse "$path has unexpected permissions: $perms"; return 1; } ;;
+    esac
+  done
+  [[ $seen == 1 ]] || { refuse "the package has no files"; return 1; }
+}
+
+run() {
+  local private status
+  [[ $2 == /* && -f $2 ]] || { refuse "no such package: $2"; return 1; }
+  private=$(mktemp -d -p /var/tmp hatbox.XXXXXX) || { refuse "can't make a private folder"; return 1; }
+  if cp --reflink=auto -- "$2" "$private/package.rpm"; then
+    checked "$1" "$private/package.rpm"; status=$?
+  else
+    refuse "can't copy $2"; status=1
+  fi
+  rm -rf -- "$private"
+  return "$status"
+}
+
+checked() {
+  local action=$1 file=$2 name scripts replaces files
+  name=$(rpm -qp --nosignature --qf '%{NAME}' "$file") || { refuse "can't read $file"; return 1; }
+  [[ $name == claude-desktop ]] || { refuse "this only installs claude-desktop, not '$name'"; return 1; }
+  scripts=$(rpm -qp --nosignature --scripts --triggers --filetriggers "$file") || { refuse "can't read $file"; return 1; }
+  [[ -z $scripts ]] || { refuse "the package has install scripts, which a converted one never has"; return 1; }
+  replaces=$(rpm -qp --nosignature --obsoletes "$file") || { refuse "can't read $file"; return 1; }
+  [[ -z $replaces ]] || { refuse "the package would remove others: $replaces"; return 1; }
+  files=$(rpm -qp --nosignature --qf '[%{FILEMODES:perms} %{FILEUSERNAME}:%{FILEGROUPNAME} %{FILENAMES}\n]' "$file") \
+    || { refuse "can't read $file"; return 1; }
+  check_files <<<"$files" || return 1
+  # --nosignature: Fedora 45's RPM 6 refuses packages without a signature (%_pkgverify_level is
+  # "all"), and one built on this machine has none. It was built from a .deb that was checked
+  # against Anthropic's signed index. Checksums inside the RPM are still checked.
+  case $action in
+    test)    rpm -U --test --nosignature "$file" ;;
+    install) rpm -U --nosignature "$file" ;;
+    *)       refuse "unknown action '$action'" ;;
+  esac
+}
+
+[[ $EUID -eq 0 ]] || { refuse "this has to run as root"; exit 1; }
+if [[ $# == 2 ]]; then run "$1" "$2"; exit; fi
+[[ $# == 0 ]] || { refuse "usage: install-helper [test|install FILE.rpm]"; exit 2; }
+
+echo ready
+while read -r action file; do
+  if run "$action" "$file" </dev/null 1>&2; then echo ok; else echo failed; fi
+done

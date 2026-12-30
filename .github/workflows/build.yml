@@ -1,0 +1,22 @@
+# Builds the package and runs its tests on a clean copy of each supported Fedora.
+name: Build
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        fedora: [44, 45]
+    container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
+    steps:
+      - run: dnf -y install git make tar rpm-build 'dnf-command(builddep)'
+      - uses: actions/checkout@v7
+      - run: dnf -y builddep packaging/hatbox.spec
+      - run: make rpm
+      - run: dnf -y install ./dist/noarch/hatbox-*.noarch.rpm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hatbox-fedora${{ matrix.fedora }}
+          path: dist/noarch/*.rpm

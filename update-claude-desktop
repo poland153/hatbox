@@ -1,0 +1,359 @@
+#!/usr/bin/env bash
+# update-claude-desktop — update Claude Desktop on Fedora from Anthropic's Debian repo.
+#
+# Anthropic only ships a .deb, so this converts it with alien and installs the RPM.
+# Every download is checked against the repo's signed index before anything is built from it.
+# Only the last step, install-helper putting the finished package in place, runs as root.
+#
+#   update-claude-desktop          update if a newer version exists
+#   update-claude-desktop --check  only report installed vs. latest; change nothing
+#
+# For Hatbox, both with key=value lines on stdout and the rest on stderr:
+#   update-claude-desktop --status the same as --check
+#   update-claude-desktop --gui    update, asking for the password in a window
+#
+# Run it as yourself, not with sudo: when there is an update it asks for your password once,
+# before downloading anything, and the rest runs unattended.
+#
+# If Claude Desktop is open it is closed just before the new version is installed, so run
+# this from a regular terminal: one inside Claude Desktop would be closed along with it.
+set -euo pipefail
+
+REPO="https://downloads.claude.ai/claude-desktop/apt/stable"
+KEY_URL="https://downloads.claude.ai/claude-desktop/key.asc"
+KEY_FPR="31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE"   # from code.claude.com/docs/en/desktop-linux
+APP_DIR="/usr/lib/claude-desktop"
+ARCH="amd64"
+HELPER="$(dirname "$(readlink -f "$0")")/install-helper"
+
+# HTTPS only, redirects included. Integrity comes from the signature and checksums below;
+# this just keeps an http:// redirect from being followed at all.
+CURL=(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fL)
+
+say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
+# What Hatbox's window needs to know, one key=value per line.
+event() { if [[ $events == 1 ]]; then printf '%s\n' "$*" >&3; fi; }
+# A note is only given once, so a background check has to be able to pass it on.
+note() { printf '\033[36mNote:\033[0m %s\n' "$*"; event "note=$*"; }
+warn() { printf '\033[33mWarning:\033[0m %s\n' "$*" >&2; }
+fail() { printf '\033[31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+
+app_pids() { pgrep -f "^$APP_DIR/claude-desktop" || true; }
+
+# True when this script was started from inside Claude Desktop (its terminal panel or a
+# Claude Code session), i.e. closing the app would kill the script mid-install.
+runs_inside_app() {
+  local pid=$$ exe
+  while [[ -n $pid && $pid -gt 1 ]]; do
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null || true)
+    [[ $exe == "$APP_DIR/"* ]] && return 0
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)
+  done
+  return 1
+}
+
+# Ask Claude Desktop to quit, wait for every process to go, and force it only as a last resort.
+quit_app() {
+  local main i
+  [[ -n $(app_pids) ]] || return 0
+  say "Closing Claude Desktop"
+  # The main process is the one without --type=; signalling it lets the app shut down cleanly.
+  main=$(pgrep -af "^$APP_DIR/claude-desktop" | awk '!/ --type=/ {print $1}' || true)
+  [[ -n $main ]] || main=$(app_pids)
+  # shellcheck disable=SC2086  # word-splitting the PID list is intended
+  kill -TERM $main 2>/dev/null || true
+  for ((i = 0; i < 40; i++)); do
+    [[ -z $(app_pids) ]] && return 0
+    sleep 0.5
+  done
+  say "Still running after 20 seconds; forcing it to close"
+  pkill -KILL -f "^$APP_DIR/claude-desktop" || true
+  sleep 1
+  [[ -z $(app_pids) ]] || fail "could not close Claude Desktop; quit it yourself, then run this again"
+}
+
+check_only=0 gui=0 events=0
+case "${1:-}" in
+  --check) check_only=1 ;;
+  --status) check_only=1 events=1; exec 3>&1 1>&2 ;;
+  --gui) gui=1 events=1; exec 3>&1 1>&2 ;;
+  "") ;;
+  *) fail "unknown option '$1' (use --check, --status or no option)" ;;
+esac
+
+# Under sudo the download, conversion and cache would all happen as root, in root's home.
+[[ $EUID -ne 0 ]] || fail "run this as yourself, without sudo; it asks for your password when it needs it"
+
+[[ $(uname -m) == x86_64 ]] || fail "this only works on Intel and AMD computers (x86_64), and this one is $(uname -m)"
+[[ ! -e /run/ostree-booted ]] || fail "Fedora's Atomic desktops, such as Silverblue and Kinoite, aren't supported: packages can't be installed there this way"
+
+for cmd in curl gpg gpgv sha256sum rpm rpmbuild alien flock; do
+  command -v "$cmd" >/dev/null || fail "'$cmd' is not installed (sudo dnf install $cmd)"
+done
+
+# The .deb is the only thing that outlives a failed run: it sits here until an install
+# succeeds, so a retry can skip the download. It is re-checked against the signed index
+# on every run, so nothing is trusted just for being in this folder.
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/update-claude-desktop"
+
+# Everything else is scratch. The unpacked app is large, so not in /tmp, which is held in memory.
+work=$(mktemp -d -p "${TMPDIR:-/var/tmp}" claude-desktop-update.XXXXXX)
+keepalive=
+cleanup() {
+  [[ -z $keepalive ]] || kill "$keepalive" 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+cd "$work"
+
+# --- 1. Verify the repo index against Anthropic's pinned signing key ---------------
+say "Checking the repository signature"
+export GNUPGHOME="$work/gnupg"; mkdir -m 700 "$GNUPGHOME"
+"${CURL[@]}" -sS -o key.asc "$KEY_URL"
+# The key file must hold exactly one key, the pinned one. Only that key is then exported
+# into the keyring gpgv trusts, so nothing else that rides along in the file can sign for it.
+gpg --batch --quiet --import key.asc 2>/dev/null || fail "could not read the signing key"
+fprs=$(gpg --batch --with-colons --list-keys | awk -F: '$1=="pub" {p=1; next} p && $1=="fpr" {print $10; p=0}')
+[[ $fprs == "$KEY_FPR" ]] || fail "signing key file holds '${fprs//$'\n'/ }', expected only $KEY_FPR"
+gpg --batch --export "$KEY_FPR" >key.gpg
+# The index comes either as InRelease (signature inline) or as Release plus a detached
+# Release.gpg. Anthropic switched from the first to the second on 2026-12-02, then from about
+# 2026-12-18 served InRelease again with a signature that doesn't verify (a binary-mode
+# signature in a cleartext-signed file) beside a good detached pair. So try InRelease, and
+# use Release + Release.gpg when it is missing or doesn't verify. That is no weaker than
+# failing: anyone who could alter InRelease could as easily make it 404, and Release must
+# still pass gpgv with the pinned key, then the expiry and checksum checks below.
+index_form=detached-no-inrelease
+if "${CURL[@]}" -s -o InRelease "$REPO/dists/stable/InRelease" 2>/dev/null; then
+  # --output keeps only the signed text: anything outside the signature never reaches Release.
+  if gpgv --keyring "$work/key.gpg" --output Release InRelease 2>gpgv.log; then
+    index_form=inrelease
+  else
+    rm -f Release   # gpgv may have written the unverified text before it gave up
+    index_form=detached-bad-inrelease
+    warn "InRelease's signature does not verify ($(tail -n 1 gpgv.log)); using Release + Release.gpg instead"
+  fi
+fi
+if [[ $index_form != inrelease ]]; then
+  "${CURL[@]}" -sS -o Release "$REPO/dists/stable/Release"
+  "${CURL[@]}" -sS -o Release.gpg "$REPO/dists/stable/Release.gpg"
+  # Given a data file, gpgv accepts only a detached signature over all of it; a signed
+  # message carrying its own text in Release.gpg is refused, not used in place of Release.
+  gpgv --keyring "$work/key.gpg" Release.gpg Release 2>gpgv.log \
+    || { sed 's/^/  /' gpgv.log >&2; fail "Release is not signed by Anthropic's key"; }
+fi
+
+# A signed index stays valid forever, so an old copy could be served to hide newer releases.
+# Anthropic dates each one (a week ahead before 2026-12-02, a month ahead since); refuse it
+# once that date has passed, as apt does.
+valid_until=$(awk -F': ' '/^Valid-Until:/ {print $2; exit}' Release)
+[[ -n $valid_until ]] || fail "the signed index has no expiry date, so its age can't be checked"
+expires=$(date -d "$valid_until" +%s 2>/dev/null) || fail "can't read the index's expiry date '$valid_until'"
+(( expires > $(date +%s) )) \
+  || fail "the signed index expired on $valid_until; the server may be serving an old copy, try again later"
+
+# Say when the repo changes how it signs its index (InRelease fixed, dropped or broken again),
+# so a fallback doesn't hide it. The form last seen, and the date it was first seen, are kept
+# in a state file. That file only feeds this message; it plays no part in what is trusted.
+describe_form() {
+  case $1 in
+    inrelease)              echo "InRelease (signature inline)" ;;
+    detached-no-inrelease)  echo "Release + Release.gpg (no InRelease served)" ;;
+    detached-bad-inrelease) echo "Release + Release.gpg (InRelease's signature didn't verify)" ;;
+  esac
+}
+state="${XDG_STATE_HOME:-$HOME/.local/state}/update-claude-desktop/index-form"
+prev_form= prev_since=
+if [[ -f $state ]]; then read -r prev_form prev_since <"$state" || true; fi
+# A file this script didn't write counts as no record: it is replaced without a message.
+[[ $prev_form =~ ^(inrelease|detached-no-inrelease|detached-bad-inrelease)$ &&
+   $prev_since =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || prev_form=
+if [[ $prev_form != "$index_form" ]]; then
+  if [[ $prev_form == detached-bad-inrelease && $index_form == inrelease ]]; then
+    note "InRelease verifies again (its signature had been bad since at least $prev_since), so Anthropic has fixed it. No fallback needed."
+  elif [[ -n $prev_form ]]; then
+    note "the repository changed how it signs its index. It was $(describe_form "$prev_form") since at least $prev_since; now it is $(describe_form "$index_form")."
+  fi
+  { mkdir -p "${state%/*}" && printf '%s %s\n' "$index_form" "$(date +%F)" >"$state"; } 2>/dev/null \
+    || warn "could not save $state, so a change in how the index is signed won't be noticed next time"
+fi
+
+"${CURL[@]}" -sS -o Packages "$REPO/dists/stable/main/binary-$ARCH/Packages"
+want=$(awk -v f="main/binary-$ARCH/Packages" '/^SHA256:/ {s=1; next} /^[^ ]/ {s=0} s && $3==f {print $1}' Release)
+[[ -n $want ]] || fail "signed index has no checksum for the $ARCH package list"
+echo "$want  Packages" | sha256sum -c --quiet || fail "package list does not match the signed index"
+
+# --- 2. Find the newest claude-desktop and compare with what's installed -----------
+read -r latest file sha size < <(awk '
+  /^Package: /  {pkg=$2}
+  /^Version: /  {ver=$2}
+  /^Filename: / {fn=$2}
+  /^SHA256: /   {sh=$2}
+  /^Size: /     {sz=$2}
+  /^$/ { if (pkg=="claude-desktop") print ver, fn, sh, sz; pkg=ver=fn=sh=sz="" }
+  END  { if (pkg=="claude-desktop") print ver, fn, sh, sz }
+' Packages | sort -V | tail -n 1)
+[[ -n ${latest:-} ]] || fail "no claude-desktop package found in the repository"
+# These end up in file names, a URL and root commands; insist they look as expected.
+[[ $latest =~ ^[0-9][0-9A-Za-z.+~-]*$ ]] || fail "unexpected version '$latest' in the package list"
+[[ $file =~ ^pool/[A-Za-z0-9._+~/-]+\.deb$ && $file != *..* ]] || fail "unexpected file path '$file' in the package list"
+[[ $sha =~ ^[0-9a-f]{64}$ ]] || fail "malformed checksum for $latest in the package list"
+[[ $size =~ ^[0-9]+$ ]] || fail "malformed size for $latest in the package list"
+latest_rpm=${latest%%-*}   # alien keeps the upstream version and drops any Debian revision
+
+if rpm -q claude-desktop >/dev/null 2>&1; then
+  installed=$(rpm -q --qf '%{VERSION}' claude-desktop)
+else
+  installed="not installed"
+fi
+echo "Installed: $installed"
+echo "Latest:    $latest"
+
+event "installed=$installed"; event "latest=$latest_rpm"; event "size=$size"
+
+if [[ $installed == "$latest_rpm" ]]; then
+  event "update=no"
+  say "Already up to date."; exit 0
+fi
+if [[ $installed != "not installed" &&
+      $(printf '%s\n' "$installed" "$latest_rpm" | sort -V | tail -n 1) == "$installed" ]]; then
+  fail "the repository's newest version ($latest_rpm) is older than the installed one ($installed); not downgrading"
+fi
+if [[ $check_only == 1 ]]; then
+  event "update=yes"
+  say "An update is available. Run update-claude-desktop to install it (it closes Claude Desktop for you)."; exit 0
+fi
+
+if runs_inside_app; then
+  fail "this is running inside Claude Desktop, which has to be closed to update it. Run update-claude-desktop from a regular terminal instead."
+fi
+
+# One update at a time: two would share the download folder and race to install.
+mkdir -p "$cache"
+exec 9>"${XDG_RUNTIME_DIR:-$cache}/update-claude-desktop.lock"
+flock -n 9 || fail "another update-claude-desktop is already running"
+
+if [[ -n $(app_pids) ]]; then
+  echo "Claude Desktop is open; it will be closed when the install starts."
+fi
+
+# Ask for the password now, so nothing below stops to wait for it.
+if [[ $gui == 1 ]]; then
+  # The helper starts now and waits, as root, until the package is ready to install.
+  event "step=password"
+  coproc ROOT { exec pkexec "$HELPER" 3>&-; }
+  root_pid=$ROOT_PID
+  exec 5<&"${ROOT[0]}" 6>&"${ROOT[1]}"
+  reply=; read -r reply <&5 || true
+  if [[ $reply != ready ]]; then
+    rc=0; wait "$root_pid" || rc=$?
+    [[ $rc != 126 ]] || fail "the password window was closed"
+    fail "the password was not accepted"
+  fi
+else
+  say "Asking for your password now; the rest runs without stopping"
+  sudo -v || fail "sudo is needed to install the package"
+  # sudo forgets the password after a few minutes and a slow download can take longer, so a
+  # background loop keeps it fresh until this script exits. The loop closes the lock and its
+  # output so a leftover sleep can't hold either.
+  (
+    exec 9>&- </dev/null >/dev/null 2>&1
+    while kill -0 "$$" 2>/dev/null && sudo -n -v; do sleep 50; done
+  ) &
+  keepalive=$!
+fi
+as_root() {   # test or install, on the built package
+  if [[ $gui == 1 ]]; then
+    local reply=
+    printf '%s %s\n' "$1" "$work/$rpmfile" >&6
+    read -r reply <&5 || true
+    [[ $reply == ok ]]
+  else
+    sudo "$HELPER" "$1" "$work/$rpmfile"
+  fi
+}
+
+# --- 3. Download and verify the .deb ------------------------------------------------
+deb=$(basename "$file")
+event "step=download"
+if [[ -f $cache/$deb ]] && echo "$sha  $cache/$deb" | sha256sum -c --quiet >/dev/null 2>&1; then
+  say "Using $deb from an earlier run"
+else
+  rm -f "$cache"/*.deb   # an older version, or a download that was cut short
+  say "Downloading $deb"
+  event "download=$cache/$deb"   # the window follows the size of this file
+  progress=--progress-bar; [[ $gui == 0 ]] || progress=-sS
+  "${CURL[@]}" "$progress" -o "$cache/$deb" "$REPO/$file"
+  echo "$sha  $cache/$deb" | sha256sum -c --quiet || fail "$deb does not match the signed checksum"
+fi
+
+# --- 4. Convert and install ---------------------------------------------------------
+say "Converting to RPM"
+event "step=convert"
+# alien only unpacks the .deb and writes a spec file here; the RPM is built below, after
+# the spec is corrected. The .deb's install scripts are left out: they are written for
+# dpkg and act only on its arguments ("configure", "remove"), so under rpm they would run
+# as root and do nothing. alien warns that files will belong to the wrong user when it isn't
+# run as root; %defattr below settles that.
+alien --to-rpm --generate "$cache/$deb" >alien.log 2>&1 || { tail -n 30 alien.log >&2; fail "unpacking the .deb failed"; }
+tree="claude-desktop-$latest_rpm"
+specs=("$tree"/claude-desktop-*.spec)
+[[ ${#specs[@]} == 1 && -f ${specs[0]} ]] || fail "alien did not produce exactly one spec file"
+spec=$(basename "${specs[0]}")
+
+# alien lists every directory on the way to each file, so the RPM would claim /, /usr,
+# /usr/bin, /usr/lib and more. Fedora's filesystem package owns those with different
+# permissions; a package that also claims them only installs with --replacefiles, and then
+# blocks the next update of filesystem, and with it an upgrade to the next Fedora. So
+# keep only the directories that are Claude Desktop's own. Then make root the owner of
+# everything, and chrome-sandbox setuid, which it has to be to do its job.
+sandbox="$APP_DIR/chrome-sandbox"
+sed -i -E -e '/^%dir "/{/\/claude-desktop\//!d}' \
+  -e 's/^%files$/%files\n%defattr(-,root,root,-)/' \
+  -e "s#^\"$sandbox\"\$#%attr(4755,root,root) \"$sandbox\"#" "$tree/$spec"
+
+# The same rpmbuild call alien makes, with its working files kept inside $work and light
+# compression: the package is installed once and deleted, and heavy compression takes minutes.
+if ! (cd "$tree" && rpmbuild --define "_topdir $work/rpmbuild" --define "_binary_payload w1T0.zstdio" \
+        --buildroot="$work/$tree" -bb --target x86_64 "$spec") >rpmbuild.log 2>&1; then
+  tail -n 30 rpmbuild.log >&2
+  fail "building the RPM failed (last lines of rpmbuild's output are above)"
+fi
+rpms=(claude-desktop-"$latest_rpm"-*.x86_64.rpm)
+[[ ${#rpms[@]} == 1 && -f ${rpms[0]} ]] || fail "expected one claude-desktop $latest_rpm RPM after the build"
+rpmfile=${rpms[0]}
+
+# Everything below stops the run while Claude Desktop is still open.
+built=$(rpm -qp --nosignature --qf '%{NAME} %{VERSION}' "$rpmfile")
+[[ $built == "claude-desktop $latest_rpm" ]] || fail "the built RPM is '$built', expected claude-desktop $latest_rpm"
+stray=$(rpm -qplv --nosignature "$rpmfile" | awk '$1 ~ /^d/ && $NF !~ /\/claude-desktop(\/|$)/ {print $NF}')
+[[ -z $stray ]] || fail "the built RPM claims system directories: ${stray//$'\n'/ }"
+wrong=$(rpm -qp --nosignature --qf '[%{FILEMODES:perms} %{FILEUSERNAME}:%{FILEGROUPNAME} %{FILENAMES}\n]' "$rpmfile" \
+  | awk -v sb="$sandbox" '$2 != "root:root" || ($3 == sb) != ($1 ~ /^-..s/) {print $3}' | head -n 5)
+[[ -z $wrong ]] || fail "the built RPM has files with the wrong owner or permissions: ${wrong//$'\n'/ }"
+# A dry run of the real install: catches a system library the app needs but Fedora lacks,
+# and any file another package already owns.
+say "Checking that the package installs cleanly"
+as_root test || fail "the package would not install cleanly (see above); nothing was changed"
+
+event "step=install"
+quit_app
+say "Installing $rpmfile"
+as_root install || fail "installing the package failed (see above)"
+
+# --- 5. Confirm it took ------------------------------------------------------------
+now=$(rpm -q --qf '%{VERSION}' claude-desktop)
+[[ $now == "$latest_rpm" ]] || fail "rpm still reports $now after installing; the install did not take"
+
+# Every installed file should match what the package says it installed.
+bad=$(rpm -V claude-desktop 2>&1 || true)
+[[ -z $bad ]] || fail "installed files don't match the package:
+$bad"
+
+rm -rf "$cache"
+if [[ $installed == "not installed" ]]; then
+  say "Claude Desktop $now is installed. Launch it from your app menu."
+else
+  say "Claude Desktop $installed → $now. Launch it again from your app menu."
+fi
+event "done=$now"
