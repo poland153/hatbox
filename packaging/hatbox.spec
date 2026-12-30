@@ -63,5 +63,5 @@ appstreamcli validate --no-net --explain %{buildroot}%{_metainfodir}/%{name}.met
 %{_datadir}/icons/hicolor/scalable/apps/%{name}*.svg
 
 %changelog
-* Tue Dec 29 2026 Hatbox contributors - 0.1.0-1
+* Tue Dec 29 2026 poland153 - 0.1.0-1
 - First version

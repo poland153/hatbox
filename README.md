@@ -85,5 +85,6 @@ needs.
 
 ## License
 
-[MIT](LICENSE), for Hatbox itself. Claude and Claude Desktop belong to Anthropic, and Fedora is a
+Hatbox was created by [poland153](https://github.com/poland153) and is under the [MIT license](LICENSE).
+Claude and Claude Desktop belong to Anthropic, and Fedora is a
 trademark of Red Hat.
