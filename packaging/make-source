@@ -1,0 +1,43 @@
+#!/usr/bin/bash
+# make-source — make the website that Hatbox's own updates come from (a dnf repository).
+#
+#   packaging/make-source SITE              only the front page, for when there is no release yet
+#   packaging/make-source SITE FILE.rpm     the front page, and the package in SITE/rpm
+#
+# The package has to be signed with the key that Hatbox ships, or everyone's update would fail.
+set -euo pipefail
+export LC_ALL=C
+here=$(dirname "$(readlink -f "$0")")
+[[ $# == 1 || $# == 2 ]] || { echo "usage: make-source SITE [FILE.rpm]" >&2; exit 2; }
+site=$1 package=${2:-}
+
+mkdir -p "$site"
+cp "$here/index.html" "$here/hatbox-128.png" "$site/"
+[[ -n $package ]] || { echo "No package given: made the front page only"; exit 0; }
+
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+rpmkeys --dbpath "$work/keys" --import "$here/RPM-GPG-KEY-hatbox"
+rpmkeys --dbpath "$work/keys" --define '_pkgverify_level all' --checksig "$package" \
+  || { echo "Error: $package is not signed with Hatbox's key" >&2; exit 1; }
+
+mkdir "$site/rpm"
+cp "$package" "$site/rpm/"
+createrepo_c --quiet "$site/rpm"
+
+# Discover and GNOME Software list an app from a source only if the source describes it. The
+# description is the one inside the package, with the package's name and a picture added.
+rpm2archive - <"$package" | tar -xzO ./usr/share/metainfo/hatbox.metainfo.xml >"$work/metainfo.xml"
+python3 - "$work/metainfo.xml" >"$work/hatbox.xml" <<'PY'
+import sys
+from xml.etree import ElementTree as ET
+app = ET.parse(sys.argv[1]).getroot()
+ET.SubElement(app, "pkgname").text = "hatbox"
+ET.SubElement(app, "icon", type="stock").text = "hatbox"
+ET.SubElement(app, "icon", type="remote", width="128", height="128").text = \
+    "https://poland153.github.io/hatbox/hatbox-128.png"
+listing = ET.Element("components", version="1.0", origin="hatbox")
+listing.append(app)
+print(ET.tostring(listing, encoding="unicode", xml_declaration=True))
+PY
+modifyrepo_c --compress-type=gz --mdtype=appstream "$work/hatbox.xml" "$site/rpm/repodata" >/dev/null
+echo "Made the software source with $(basename "$package")"

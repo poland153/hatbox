@@ -1,0 +1,43 @@
+# Publishes https://poland153.github.io/hatbox/, where Hatbox's own updates come from: the front
+# page and the signed package of a release. Run it after making a release.
+name: Software source
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to publish (empty for the latest)
+        required: false
+permissions:
+  contents: read
+concurrency: pages
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:45
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - run: dnf -y install git gh tar gzip python3 createrepo_c
+      - uses: actions/checkout@v7
+      - name: Get the package of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir release
+          tag=${TAG:-$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq '.[].tagName')}
+          if [ -n "$tag" ]; then gh release download "$tag" --pattern '*.noarch.rpm' --dir release; fi
+      - name: Make the website
+        shell: bash
+        run: shopt -s nullglob; packaging/make-source site release/*.rpm
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - uses: actions/deploy-pages@v5
+        id: deploy
