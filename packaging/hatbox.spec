@@ -1,6 +1,7 @@
 Name:           hatbox
 Version:        0.1.0
-Release:        1%{?dist}
+# No %%{?dist}: nothing in here is compiled, so one package serves every Fedora.
+Release:        1
 Summary:        Install Claude Desktop on Fedora and keep it up to date (unofficial)
 License:        MIT
 URL:            https://github.com/poland153/hatbox
@@ -61,6 +62,8 @@ appstreamcli validate --no-net --explain %{buildroot}%{_metainfodir}/%{name}.met
 %{_metainfodir}/%{name}.metainfo.xml
 %{_datadir}/polkit-1/actions/%{name}.policy
 %{_datadir}/icons/hicolor/scalable/apps/%{name}*.svg
+%config(noreplace) %{_sysconfdir}/yum.repos.d/%{name}.repo
+%{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-%{name}
 
 %changelog
 * Tue Dec 29 2026 poland153 - 0.1.0-1

@@ -29,5 +29,7 @@ install:
 	install -Dpm644 -t $(SHARE)/metainfo packaging/$(NAME).metainfo.xml
 	install -Dpm644 -t $(SHARE)/polkit-1/actions packaging/$(NAME).policy
 	install -Dpm644 -t $(SHARE)/icons/hicolor/scalable/apps icons/$(NAME).svg icons/$(NAME)-update.svg
+	install -Dpm644 -t $(DESTDIR)/etc/yum.repos.d packaging/$(NAME).repo
+	install -Dpm644 -t $(DESTDIR)/etc/pki/rpm-gpg packaging/RPM-GPG-KEY-$(NAME)
 
 .PHONY: check srpm rpm install

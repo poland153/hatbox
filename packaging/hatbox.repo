@@ -1,0 +1,10 @@
+# Where updates to Hatbox itself come from. Removing Hatbox removes this too.
+[hatbox]
+name=Hatbox
+baseurl=https://poland153.github.io/hatbox/rpm/
+type=rpm-md
+enabled=1
+enabled_metadata=1
+gpgcheck=1
+gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-hatbox
+skip_if_unavailable=True

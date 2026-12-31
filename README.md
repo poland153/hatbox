@@ -15,15 +15,14 @@ software with its own terms. No part of it is included here.
 
 You need Fedora 44 or 45 on an Intel or AMD (x86_64) computer.
 
-1. From the [latest release](https://github.com/poland153/hatbox/releases/latest), download the file
-   for your version of Fedora: the one with `fc44` or `fc45` in its name.
+1. Download the `.rpm` file from the [latest release](https://github.com/poland153/hatbox/releases/latest).
 2. In a terminal, in the folder you downloaded it to, run `sudo dnf install ./hatbox-*.rpm`.
 3. Open **Hatbox** from your app menu and click **Install**.
 4. Tick **Start at login and tell me about updates**. Without it, Hatbox only looks for new versions
    while you have it open or in the tray, and it is gone after a restart.
 
-Hatbox keeps Claude Desktop up to date, but not itself yet: for a new version of Hatbox, download
-it from the releases page again.
+You only download it once. New versions of Hatbox itself come with your other updates, in Discover,
+GNOME Software or `dnf upgrade`.
 
 ## What it does on your computer
 
@@ -36,6 +35,8 @@ it from the releases page again.
 - **It closes Claude Desktop to update it,** then opens it again. The window says so first.
 - **It connects only to `downloads.claude.ai`,** when you open it and every 4 hours while it runs, or
   every 10 minutes after a check that failed. It collects nothing.
+- **It adds a software source for its own updates,** `poland153.github.io/hatbox`, which Fedora's
+  updater checks along with the others. Fedora only accepts updates signed with Hatbox's key.
 
 ## Good to know
 
@@ -58,8 +59,8 @@ doesn't open it again, and it can't run from a terminal inside Claude Desktop.
 
 ## Remove
 
-`sudo dnf remove hatbox` removes Hatbox and leaves Claude Desktop installed. To remove that too, run
-`sudo dnf remove claude-desktop`.
+`sudo dnf remove hatbox` removes Hatbox and its software source, and leaves Claude Desktop installed.
+To remove that too, run `sudo dnf remove claude-desktop`.
 
 These stay in your home folder, and you can delete them:
 
@@ -74,8 +75,8 @@ These stay in your home folder, and you can delete them:
 | `hatbox.py` | The window, tray icon and notifications (Python, Qt) |
 | `update-claude-desktop` | Downloads, verifies and converts, as the ordinary user |
 | `install-helper` | The only part that runs as root |
-| `packaging/`, `Makefile` | The Fedora package |
-| `tests/` | Tests, with stand-ins for everything the window starts |
+| `packaging/`, `Makefile` | The Fedora package, and the software source for its updates |
+| `tests/` | Tests of the window, and of the way updates to Hatbox arrive |
 
 Run it from a copy of this repository with `./hatbox.py`, once you have
 `python3-pyside6 alien rpm-build libnotify polkit`. `make check` runs the tests.

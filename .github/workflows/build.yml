@@ -1,4 +1,4 @@
-# Builds the package and runs its tests on a clean copy of each supported Fedora.
+# Builds the package and tries it on a clean copy of each supported Fedora.
 name: Build
 on: [push, pull_request]
 permissions:
@@ -7,6 +7,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         fedora: [44, 45]
     container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
@@ -20,3 +21,29 @@ jobs:
         with:
           name: hatbox-fedora${{ matrix.fedora }}
           path: dist/noarch/*.rpm
+  # The package is built on one Fedora and used on all of them.
+  other-fedora:
+    needs: build
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:44
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: hatbox-fedora45
+      - run: dnf -y install ./hatbox-*.noarch.rpm
+      - run: timeout 5 hatbox --background || [ $? = 124 ]
+        env:
+          QT_QPA_PLATFORM: offscreen
+          XDG_RUNTIME_DIR: /tmp
+  updates:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: [44, 45]
+    container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
+    steps:
+      - run: dnf -y install git make tar rpm-build rpm-sign gnupg2 createrepo_c appstream libdnf5-plugin-appstream 'dnf-command(builddep)'
+      - uses: actions/checkout@v7
+      - run: dnf -y builddep packaging/hatbox.spec
+      - run: tests/test_source.sh
