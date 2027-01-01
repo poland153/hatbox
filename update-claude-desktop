@@ -80,6 +80,8 @@ case "${1:-}" in
   "") ;;
   *) fail "unknown option '$1' (use --check, --status or no option)" ;;
 esac
+# Where an error says to look for more: the window has the output behind a button.
+details="the details are above"; [[ $gui == 0 ]] || details="Show log has the details"
 
 # Under sudo the download, conversion and cache would all happen as root, in root's home.
 [[ $EUID -ne 0 ]] || fail "run this as yourself, without sudo; it asks for your password when it needs it"
@@ -317,7 +319,7 @@ sed -i -E -e '/^%dir "/{/\/claude-desktop\//!d}' \
 if ! (cd "$tree" && rpmbuild --define "_topdir $work/rpmbuild" --define "_binary_payload w1T0.zstdio" \
         --buildroot="$work/$tree" -bb --target x86_64 "$spec") >rpmbuild.log 2>&1; then
   tail -n 30 rpmbuild.log >&2
-  fail "building the RPM failed (last lines of rpmbuild's output are above)"
+  fail "building the RPM failed ($details)"
 fi
 rpms=(claude-desktop-"$latest_rpm"-*.x86_64.rpm)
 [[ ${#rpms[@]} == 1 && -f ${rpms[0]} ]] || fail "expected one claude-desktop $latest_rpm RPM after the build"
@@ -334,12 +336,12 @@ wrong=$(rpm -qp --nosignature --qf '[%{FILEMODES:perms} %{FILEUSERNAME}:%{FILEGR
 # A dry run of the real install: catches a system library the app needs but Fedora lacks,
 # and any file another package already owns.
 say "Checking that the package installs cleanly"
-as_root test || fail "the package would not install cleanly (see above); nothing was changed"
+as_root test || fail "the package would not install cleanly, so nothing was changed ($details)"
 
 event "step=install"
 quit_app
 say "Installing $rpmfile"
-as_root install || fail "installing the package failed (see above)"
+as_root install || fail "installing the package failed ($details)"
 
 # --- 5. Confirm it took ------------------------------------------------------------
 now=$(rpm -q --qf '%{VERSION}' claude-desktop)
