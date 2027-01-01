@@ -29,6 +29,7 @@ APP_NAME = "Hatbox"
 HOMEPAGE = "https://github.com/poland153/hatbox"
 HERE = Path(__file__).resolve().parent
 UPDATER = HERE / "update-claude-desktop"
+ICONS = (HERE / "icons", Path("/usr/share/icons/hicolor/scalable/apps"))   # in a copy of the repository, and installed
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "update-claude-desktop"
 AUTOSTART = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart" / f"{APP_ID}.desktop"
 
@@ -68,7 +69,10 @@ def own_version():
 
 
 def icon(name):
-    return QIcon.fromTheme(name, QIcon(str(HERE / "icons" / f"{name}.svg")))
+    """From the desktop's icon theme. Without one that has it, straight from the file."""
+    if QIcon.hasThemeIcon(name):
+        return QIcon.fromTheme(name)
+    return QIcon(next((str(file) for folder in ICONS if (file := folder / f"{name}.svg").exists()), ""))
 
 
 def claude_running():

@@ -10,6 +10,7 @@ import time
 import unittest
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 box = Path(tempfile.mkdtemp(prefix="hatbox-test."))
 stubs = box / "bin"
@@ -34,6 +35,7 @@ stub("notify-send", 'trap "echo withdrawn >>$BOX/shown; exit 0" INT\n'
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import hatbox  # noqa: E402
+from PySide6.QtCore import qInstallMessageHandler  # noqa: E402
 
 hatbox.UPDATER = stubs / "updater"
 qt = hatbox.QApplication([])
@@ -103,6 +105,20 @@ class Hatbox(unittest.TestCase):
         self.assertEqual(showing(), "hatbox-update")
         self.check(CURRENT)
         self.assertEqual(showing(), "hatbox")
+
+    def test_installed_copy_finds_its_icons(self):
+        """Installed, there is no icons folder beside hatbox.py. Looking in it anyway fills the system log."""
+        said = []
+        before = qInstallMessageHandler(lambda kind, where, text: said.append(text))
+        try:
+            with mock.patch.object(hatbox, "ICONS", (box / "no such folder", hatbox.HERE / "icons")):
+                self.check(UPDATE)
+                self.check(CURRENT)
+                for name in ("hatbox", "hatbox-update"):
+                    self.assertFalse(hatbox.icon(name).pixmap(22, 22).isNull())
+        finally:
+            qInstallMessageHandler(before)
+        self.assertEqual(said, [])
 
     def test_offers_once_a_day(self):
         self.check(UPDATE)
