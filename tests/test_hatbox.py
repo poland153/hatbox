@@ -92,6 +92,18 @@ class Hatbox(unittest.TestCase):
         self.assertEqual(self.app.view, "current")
         self.assertEqual(lines("shown"), [])
 
+    def test_icon_says_whether_an_update_is_waiting(self):
+        def showing():
+            tray, window = self.app.tray.icon().pixmap(56, 56), self.app.window.picture.pixmap()
+            self.assertEqual(tray.toImage(), window.toImage())
+            return next(name for name in ("hatbox", "hatbox-update")
+                        if hatbox.icon(name).pixmap(56, 56).toImage() == window.toImage())
+        self.assertEqual(showing(), "hatbox")
+        self.check(UPDATE)
+        self.assertEqual(showing(), "hatbox-update")
+        self.check(CURRENT)
+        self.assertEqual(showing(), "hatbox")
+
     def test_offers_once_a_day(self):
         self.check(UPDATE)
         self.assertEqual(self.app.view, "available")

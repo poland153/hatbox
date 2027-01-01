@@ -245,8 +245,7 @@ class Window(QWidget):
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(icon(APP_ID))
 
-        picture = QLabel()
-        picture.setPixmap(icon(APP_ID).pixmap(56, 56))
+        self.picture = QLabel()
         self.title, self.subtitle = QLabel(), QLabel()
         font = self.title.font()
         font.setPointSizeF(font.pointSizeF() * 1.35)
@@ -260,7 +259,7 @@ class Window(QWidget):
         words.addWidget(self.subtitle)
         words.addStretch()
         header = QHBoxLayout(spacing=16)
-        header.addWidget(picture)
+        header.addWidget(self.picture)
         header.addLayout(words, 1)
 
         self.notice = QLabel()
@@ -346,6 +345,7 @@ class Window(QWidget):
             "failed": ("The installation didn't finish" if fresh else "The update didn't finish",
                        "" if fresh else f"Version {have} is still installed."),
         }[view]
+        self.picture.setPixmap(a.status_icon().pixmap(56, 56))
         self.title.setText(title)
         self.subtitle.setText(subtitle)
         self.subtitle.setVisible(bool(subtitle))
@@ -460,10 +460,13 @@ class App(QObject):
 
     # What is on screen
 
+    def status_icon(self):
+        return icon(f"{APP_ID}-update" if self.view == "available" else APP_ID)
+
     def draw(self):
         self.window.draw()
         waiting = self.view == "available"
-        self.tray.setIcon(icon(f"{APP_ID}-update" if waiting else APP_ID))
+        self.tray.setIcon(self.status_icon())
         status = {"available": f"Claude Desktop {self.latest} is available", "updating": "Updating Claude Desktop…",
                   "checking": "Checking for updates…", "failed": "The last update didn't finish",
                   "unknown": "Couldn't check for updates" if self.tried else "Not checked yet"}.get(self.view, f"Claude Desktop {self.installed} is up to date")
