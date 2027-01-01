@@ -1,0 +1,92 @@
+#!/usr/bin/bash
+# release — build Hatbox's package, sign it, and publish it.
+#
+#   packaging/release --try   publishes nothing: makes a software source in dist/try, and an older
+#                             package to start from, to see an update arrive in Discover
+#   packaging/release         publishes the version in hatbox.spec: a release on GitHub, and then
+#                             the software source that installed copies get their updates from
+#
+# Run it yourself in a terminal: it asks for the signing key's passphrase.
+# It works from the last commit, so changes that aren't committed are left out.
+set -euo pipefail
+export LC_ALL=C
+cd "$(dirname "$(readlink -f "$0")")/.."
+say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
+fail() { printf '\033[31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+[[ $# == 0 || $* == --try ]] || { echo "usage: packaging/release [--try]" >&2; exit 2; }
+
+for cmd in rpmsign createrepo_c modifyrepo_c; do
+  command -v "$cmd" >/dev/null || fail "'$cmd' is missing: sudo dnf install rpm-sign createrepo_c"
+done
+version=$(sed -n 's/^Version: *//p' packaging/hatbox.spec)
+key=$(gpg --show-keys --with-colons packaging/RPM-GPG-KEY-hatbox | awk -F: '$1 == "fpr" {print $10; exit}')
+gpg --list-secret-keys "$key" >/dev/null 2>&1 || fail "the key Hatbox ships ($key) can't sign here: its private part isn't in GnuPG"
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+
+# build VERSION FOLDER: a signed package of that version in FOLDER, its path in $package
+build() {
+  local tree=$work/tree-$1
+  say "Building $1"
+  mkdir -p "$tree" "$2"
+  git archive HEAD | tar -x -C "$tree"
+  sed -i "s/^Version: .*/Version: $1/" "$tree/packaging/hatbox.spec"
+  make -C "$tree" outdir=dist rpm >"$work/build.log" 2>&1 || { tail -n 30 "$work/build.log" >&2; fail "building $1 failed"; }
+  package=$2/hatbox-$1-1.noarch.rpm
+  cp "$tree/dist/noarch/hatbox-$1-1.noarch.rpm" "$package"
+  [[ $(rpm -qp --nosignature --qf '%{BUILDHOST}' "$package") == localhost ]] || fail "the package records this computer's name"
+  say "Signing $1"
+  rpmsign --define "_gpg_name $key" --addsign "$package" >/dev/null || fail "signing $1 failed"
+}
+
+if [[ ${1:-} == --try ]]; then
+  rm -rf dist/try
+  build 0.0.1 dist/try
+  old=$PWD/$package
+  build "$version" "$work/new"
+  packaging/make-source dist/try/site "$package"
+  cat <<EOF
+
+Nothing was published. To see the update arrive in Discover:
+
+  1. sudo dnf install $old
+  2. sudo sed -i 's#^baseurl=.*#baseurl=file://$PWD/dist/try/site/rpm/#' /etc/yum.repos.d/hatbox.repo
+  3. Open Discover, go to Updates and refresh: Hatbox $version should be there.
+
+Afterwards, to go back to the real software source and remove the trial copy:
+
+  4. sudo sed -i 's#^baseurl=.*#baseurl=https://poland153.github.io/hatbox/rpm/#' /etc/yum.repos.d/hatbox.repo
+  5. sudo dnf remove hatbox
+EOF
+  exit
+fi
+
+say "Checking that $version is ready"
+[[ -z $(git status --porcelain) ]] || fail "there are changes that aren't committed"
+git fetch -q origin main
+commit=$(git rev-parse HEAD)
+[[ $commit == "$(git rev-parse origin/main)" ]] || fail "this isn't the same as main on GitHub; push it first"
+! gh release view "v$version" >/dev/null 2>&1 || fail "$version is already released; raise Version in packaging/hatbox.spec"
+grep -q "<release version=\"$version\" date=\"$(date +%F)\">" packaging/hatbox.metainfo.xml \
+  || fail "packaging/hatbox.metainfo.xml has no release $version dated today"
+grep -q "^\* $(date '+%a %b %d %Y') .* - $version-1\$" packaging/hatbox.spec \
+  || fail "the changelog in packaging/hatbox.spec has no $version-1 dated today"
+[[ $(gh run list --workflow build.yml --commit "$commit" --limit 1 --json conclusion --jq '.[].conclusion') == success ]] \
+  || fail "GitHub's builds of this commit haven't passed, or aren't finished"
+
+build "$version" "$work/new"
+packaging/make-source "$work/site" "$package"   # refuses a package that isn't signed with Hatbox's key
+notes=$(sed '1,/^%changelog/d' packaging/hatbox.spec | sed -n '2,/^$/p')
+printf '\nReady to publish Hatbox %s, with these notes:\n%s\n\n' "$version" "$notes"
+read -rp "This makes it public. Type $version to go on: " answer
+[[ $answer == "$version" ]] || fail "nothing was published"
+
+gh release create "v$version" "$package" --target "$commit" --title "Hatbox $version" --notes "$notes"
+say "Putting it in the software source"
+gh workflow run pages.yml -f "tag=v$version"
+for ((i = 0; i < 60; i++)); do
+  if curl -fsIo /dev/null "https://poland153.github.io/hatbox/rpm/$(basename "$package")"; then
+    say "Done: Hatbox $version is out, and installed copies will be offered it"; exit
+  fi
+  sleep 5
+done
+fail "the release is out, but the software source doesn't have it yet; see the Software source workflow on GitHub"
