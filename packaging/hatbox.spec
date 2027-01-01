@@ -69,5 +69,5 @@ appstreamcli validate --no-net --explain %{buildroot}%{_metainfodir}/%{name}.met
 %{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-%{name}
 
 %changelog
-* Tue Dec 29 2026 poland153 - 0.1.0-1
+* Fri Jan 01 2027 poland153 - 0.1.0-1
 - First version
