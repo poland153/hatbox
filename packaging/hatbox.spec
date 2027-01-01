@@ -1,3 +1,6 @@
+# Packages record the name of the computer they were built on. Leave that out.
+%global _buildhost localhost
+
 Name:           hatbox
 Version:        0.1.0
 # No %%{?dist}: nothing in here is compiled, so one package serves every Fedora.
@@ -36,8 +39,8 @@ Anthropic makes Claude Desktop for Linux as a Debian package only. This program
 downloads that package from Anthropic, checks its signature, converts it to an
 RPM on your computer and installs it, and tells you when there is a new version.
 
-Hatbox is not associated with Anthropic or Fedora in any way. Claude Desktop is
-proprietary software and is not part of this package.
+Hatbox is an open source project, not associated with Anthropic or Fedora. Claude
+Desktop is proprietary software and is not part of this package.
 
 %prep
 %autosetup
@@ -50,7 +53,7 @@ proprietary software and is not part of this package.
 %check
 python3 tests/test_hatbox.py
 desktop-file-validate %{buildroot}%{_datadir}/applications/%{name}.desktop
-appstreamcli validate --no-net --explain %{buildroot}%{_metainfodir}/%{name}.metainfo.xml || :
+appstreamcli validate --no-net --explain %{buildroot}%{_metainfodir}/%{name}.metainfo.xml
 
 %files
 %license LICENSE

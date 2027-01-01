@@ -16,12 +16,12 @@
       <li>Tells you when a new version is out, from the system tray or a notification</li>
       <li>Asks for your password once, and only the last step uses it</li>
     </ul>
-    <p>Hatbox is not associated with Anthropic or Fedora in any way. Claude Desktop is proprietary software, is not included here, and has its own terms.</p>
+    <p>Hatbox is an open source project, not associated with Anthropic or Fedora. Claude Desktop is proprietary software, is not included here, and has its own terms.</p>
   </description>
   <launchable type="desktop-id">hatbox.desktop</launchable>
   <provides><binary>hatbox</binary></provides>
   <screenshots>
-    <screenshot type="default"><image>https://raw.githubusercontent.com/poland153/hatbox/main/docs/window.png</image></screenshot>
+    <screenshot type="default"><caption>An update is waiting, with the steps it will take</caption><image>https://raw.githubusercontent.com/poland153/hatbox/main/docs/window.png</image></screenshot>
   </screenshots>
   <categories><category>Utility</category></categories>
   <content_rating type="oars-1.1"/>

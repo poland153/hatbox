@@ -14,7 +14,7 @@ check:
 
 srpm:
 	mkdir -p $(outdir)
-	tar -czf $(outdir)/$(NAME)-$(VERSION).tar.gz --exclude=__pycache__ --transform 's,^,$(NAME)-$(VERSION)/,' $(FILES)
+	tar -czf $(outdir)/$(NAME)-$(VERSION).tar.gz --owner=root:0 --group=root:0 --exclude=__pycache__ --transform 's,^,$(NAME)-$(VERSION)/,' $(FILES)
 	rpmbuild -bs --define '_sourcedir $(abspath $(outdir))' --define '_srcrpmdir $(abspath $(outdir))' packaging/$(NAME).spec
 
 rpm: srpm
@@ -22,6 +22,7 @@ rpm: srpm
 
 install:
 	install -Dpm755 -t $(LIBEXEC) hatbox.py update-claude-desktop install-helper
+	echo $(VERSION) >$(LIBEXEC)/version
 	mkdir -p $(DESTDIR)/usr/bin
 	ln -s ../libexec/$(NAME)/hatbox.py $(DESTDIR)/usr/bin/$(NAME)
 	ln -s ../libexec/$(NAME)/update-claude-desktop $(DESTDIR)/usr/bin/update-claude-desktop

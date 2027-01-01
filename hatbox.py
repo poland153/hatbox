@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFrame, QHBoxLa
 
 APP_ID = "hatbox"
 APP_NAME = "Hatbox"
+HOMEPAGE = "https://github.com/poland153/hatbox"
 HERE = Path(__file__).resolve().parent
 UPDATER = HERE / "update-claude-desktop"
 STATE = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "update-claude-desktop"
@@ -54,6 +55,16 @@ def save(name, text):
 def forget(*names):
     for name in names:
         (STATE / name).unlink(missing_ok=True)
+
+
+def own_version():
+    """make install puts it in a file; a copy of the repository has it in the package's recipe."""
+    for file, before in ((HERE / "version", ""), (HERE / "packaging" / "hatbox.spec", "Version:")):
+        try:
+            return next(x for x in file.read_text().splitlines() if x.startswith(before)).removeprefix(before).strip()
+        except (OSError, StopIteration):
+            pass
+    return ""
 
 
 def icon(name):
@@ -306,7 +317,11 @@ class Window(QWidget):
         self.tray = QCheckBox("Show an icon in the system tray")
         self.tray.setChecked(app.settings.value("tray", True, bool))
         self.tray.toggled.connect(app.set_tray)
-        about = self.small(QLabel("Hatbox is not associated with Anthropic or Fedora in any way."))
+        name = f"{APP_NAME} {own_version()}".strip()
+        self.about = self.small(QLabel(f'{name} is an <a href="{HOMEPAGE}">open source project</a>, not associated with Anthropic or Fedora.'))
+        self.about.setWordWrap(True)
+        self.about.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse | Qt.TextInteractionFlag.LinksAccessibleByKeyboard)
+        self.about.setOpenExternalLinks(True)
 
         everything = QVBoxLayout(self, spacing=16)
         everything.setContentsMargins(22, 22, 22, 16)
@@ -321,7 +336,7 @@ class Window(QWidget):
         bottom.addWidget(self.autostart)
         bottom.addWidget(self.tray)
         bottom.addSpacing(4)
-        bottom.addWidget(about)
+        bottom.addWidget(self.about)
         everything.addLayout(bottom)
         self.setFixedWidth(520)
 

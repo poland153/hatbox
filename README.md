@@ -6,8 +6,8 @@ Anthropic makes Claude Desktop for Linux as a Debian package only. Hatbox downlo
 from Anthropic, checks its signature, converts it for Fedora on your computer and installs it.
 While it runs, it tells you when a new version comes out.
 
-**Hatbox is not associated with Anthropic or Fedora in any way.** Claude Desktop is proprietary
-software with its own terms. No part of it is included here.
+**Hatbox is an open source project, not associated with Anthropic or Fedora.** Claude Desktop is
+proprietary software with its own terms. No part of it is included here.
 
 <img src="docs/window.png" width="520" alt="Hatbox showing that an update is available, with the four steps it will take">
 
@@ -87,5 +87,4 @@ needs.
 ## License
 
 Hatbox was created by [poland153](https://github.com/poland153) and is under the [MIT license](LICENSE).
-Claude and Claude Desktop belong to Anthropic, and Fedora is a
-trademark of Red Hat.
+Claude and Claude Desktop belong to Anthropic, and Fedora is a trademark of Red Hat.

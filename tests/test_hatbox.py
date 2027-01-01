@@ -218,7 +218,12 @@ class Hatbox(unittest.TestCase):
         self.assertTrue(self.app.window.isHidden())
         wait(lambda: lines("ran")[-1] == "open")
 
-    # Settings
+    # Settings and the rest of the window
+
+    def test_says_which_version_it_is(self):
+        recipe = (hatbox.HERE / "packaging" / "hatbox.spec").read_text()
+        version = next(x.split()[1] for x in recipe.splitlines() if x.startswith("Version:"))
+        self.assertTrue(self.app.window.about.text().startswith(f"Hatbox {version} is an <a href="))
 
     def test_login_checkbox(self):
         self.app.set_autostart(True)
